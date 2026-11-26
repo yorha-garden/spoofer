@@ -4,6 +4,8 @@ A macOS port of [devAxri/Discord-Game-Spoofer](https://github.com/devAxri/Discor
 written in Rust. It makes Discord think you are playing a game, without installing it,
 mainly for Discord Quests that need a game running.
 
+![The spoofer window](docs/window.png)
+
 It is not affiliated with Discord. Spoofing activity may break Discord's terms; use it at your own risk.
 
 ## How it works
