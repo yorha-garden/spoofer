@@ -7,7 +7,11 @@
 //! for a Windows-only game; macOS does not care about the `.exe` suffix.
 
 use crate::catalog::{Executable, Game, data_dir};
-use std::path::{Component, PathBuf};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Instant;
 
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -115,6 +119,120 @@ fn sanitize_id(id: &str) -> Result<&str, String> {
     }
 }
 
+/// The stub binary shipped next to this executable.
+pub fn stub_path() -> Result<PathBuf, String> {
+    let me = std::env::current_exe().map_err(|e| format!("cannot locate self: {e}"))?;
+    let stub = me.with_file_name("spoof-stub");
+    if stub.is_file() {
+        Ok(stub)
+    } else {
+        Err(format!("spoof-stub not found at {}", stub.display()))
+    }
+}
+
+/// Create the stand-in executable (and bundle, for `.app` entries).
+pub fn materialize(plan: &Plan) -> Result<(), String> {
+    let stub = stub_path()?;
+    let dir = plan.exe_path.parent().ok_or("executable has no parent directory")?;
+    fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+
+    // Symlink guard: the real directory must still be under the games root.
+    let real_root = fs::canonicalize(games_root()).map_err(|e| e.to_string())?;
+    let real_dir = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    if !real_dir.starts_with(&real_root) {
+        return Err(format!("{} resolves outside {}", dir.display(), real_root.display()));
+    }
+
+    let stub_len = fs::metadata(&stub).map(|m| m.len()).ok();
+    let current_len = fs::metadata(&plan.exe_path).map(|m| m.len()).ok();
+    if current_len.is_none() || current_len != stub_len {
+        // Copy rather than link: Discord reads the path of the running image,
+        // and a hard link's reported name is not guaranteed.
+        let tmp = plan.exe_path.with_extension("yorha-tmp");
+        fs::copy(&stub, &tmp).map_err(|e| format!("copy stub: {e}"))?;
+        fs::rename(&tmp, &plan.exe_path).map_err(|e| format!("place stub: {e}"))?;
+    }
+    fs::set_permissions(&plan.exe_path, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+
+    if let Some(bundle) = &plan.bundle {
+        write_info_plist(bundle, plan)?;
+    }
+    Ok(())
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn write_info_plist(bundle: &Path, plan: &Plan) -> Result<(), String> {
+    let exec = plan.exe_path.file_name().unwrap().to_string_lossy();
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>{}</string>
+  <key>CFBundleIdentifier</key><string>dev.yorha.spoofer.stub.{}</string>
+  <key>CFBundleName</key><string>{}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+"#,
+        xml_escape(&exec),
+        plan.game_id,
+        xml_escape(&plan.game_name),
+    );
+    let path = bundle.join("Contents/Info.plist");
+    fs::write(&path, plist).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+pub struct Running {
+    pub plan: Plan,
+    pub child: Child,
+    pub started: Instant,
+}
+
+impl Running {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// `Some(status)` once the stand-in has exited on its own.
+    pub fn exited(&mut self) -> Option<String> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(status.to_string()),
+            Ok(None) => None,
+            Err(e) => Some(e.to_string()),
+        }
+    }
+
+    pub fn stop(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub fn start(plan: Plan, show_window: bool) -> Result<Running, String> {
+    materialize(&plan)?;
+    let child = Command::new(&plan.exe_path)
+        .args(&plan.args)
+        .current_dir(plan.exe_path.parent().unwrap())
+        .env("YORHA_SPOOF_TITLE", &plan.game_name)
+        .env("YORHA_SPOOF_WINDOW", if show_window { "1" } else { "0" })
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("spawn {}: {e}", plan.exe_path.display()))?;
+    Ok(Running { plan, child, started: Instant::now() })
+}
+
+pub fn fmt_elapsed(secs: u64) -> String {
+    format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +309,11 @@ mod tests {
     fn auto_pick_skips_unusable_entries() {
         let g = game(vec![exe("../bad.exe", "win32", false, None), exe("good.app", "darwin", false, None)]);
         assert_eq!(auto_pick(&g), Some(1));
+    }
+
+    #[test]
+    fn elapsed_formatting() {
+        assert_eq!(fmt_elapsed(0), "00:00:00");
+        assert_eq!(fmt_elapsed(3725), "01:02:05");
     }
 }
