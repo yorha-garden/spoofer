@@ -1,5 +1,6 @@
 mod catalog;
 mod spoof;
+mod ui;
 
 use std::time::{Duration, Instant};
 
@@ -7,6 +8,7 @@ const USAGE: &str = "\
 yorha-spoofer — run stand-in processes that Discord detects as games
 
 USAGE:
+  yorha-spoofer                         open the window
   yorha-spoofer search <query>          list matching games and their executables
   yorha-spoofer start <id|name> [opts]  run a stand-in until Ctrl-C (or --minutes)
       --exe <n>        use executable entry n (from `search`) instead of the auto-pick
@@ -18,10 +20,7 @@ USAGE:
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        None => {
-            print!("{USAGE}");
-            Ok(())
-        }
+        None => ui::run(),
         Some("search") => search(&args[1..].join(" ")),
         Some("start") => start(&args[1..]),
         Some("refresh") => catalog::load(true).map(|c| println!("{} games from {}", c.games.len(), c.source)),
