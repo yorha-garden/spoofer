@@ -3,8 +3,8 @@
 //! icon) with one small window, like the upstream's blank_window.exe.
 //! It exits when the process that started it goes away.
 
-use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSTextField, NSWindow, NSWindowStyleMask,
 };

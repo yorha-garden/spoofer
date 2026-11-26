@@ -64,9 +64,7 @@ fn download() -> Result<String, String> {
         .call()
         .map_err(|e| format!("download failed: {e}"))?;
     let mut body = String::new();
-    resp.into_reader()
-        .read_to_string(&mut body)
-        .map_err(|e| format!("download failed: {e}"))?;
+    resp.into_reader().read_to_string(&mut body).map_err(|e| format!("download failed: {e}"))?;
     Ok(body)
 }
 

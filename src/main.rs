@@ -80,7 +80,9 @@ fn start(args: &[String]) -> Result<(), String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--exe" => exe_index = Some(it.next().and_then(|v| v.parse::<usize>().ok()).ok_or("--exe needs a number")?),
-            "--minutes" => minutes = Some(it.next().and_then(|v| v.parse::<f64>().ok()).ok_or("--minutes needs a number")?),
+            "--minutes" => {
+                minutes = Some(it.next().and_then(|v| v.parse::<f64>().ok()).ok_or("--minutes needs a number")?)
+            }
             "--no-window" => window = false,
             _ => target.push(a.clone()),
         }
