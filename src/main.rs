@@ -1,8 +1,8 @@
 mod catalog;
+mod spoof;
 
 fn main() {
-    match catalog::load(false) {
-        Ok(c) => println!("{} games from {}", c.games.len(), c.source),
-        Err(e) => eprintln!("error: {e}"),
-    }
+    let cat = catalog::load(false).unwrap();
+    let n = cat.games.iter().filter(|g| spoof::auto_pick(g).is_some()).count();
+    println!("{n} of {} games have a usable entry", cat.games.len());
 }
