@@ -1,0 +1,29 @@
+[package]
+name = "yorha-spoofer"
+version = "0.1.0"
+edition = "2024"
+description = "Run stand-in processes that Discord's game detection reports as playing (macOS port of devAxri/Discord-Game-Spoofer)"
+publish = false
+
+[[bin]]
+name = "yorha-spoofer"
+path = "src/main.rs"
+
+[[bin]]
+name = "spoof-stub"
+path = "src/bin/spoof-stub.rs"
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["gzip"] }
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
