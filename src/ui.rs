@@ -179,7 +179,8 @@ impl App {
 
     fn games_panel(&mut self, ui: &mut egui::Ui) {
         heading(ui, "Detectable games");
-        let resp = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search…").desired_width(f32::INFINITY));
+        let resp =
+            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search…").desired_width(f32::INFINITY));
         if resp.changed() {
             self.refilter();
         }
@@ -259,7 +260,8 @@ impl App {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let busy = self.running.iter().any(|r| r.plan.game_id == game.id);
-            let start = ui.add_enabled(!busy && current.is_some(), egui::Button::new(RichText::new("  START  ").strong()));
+            let start =
+                ui.add_enabled(!busy && current.is_some(), egui::Button::new(RichText::new("  START  ").strong()));
             if start.clicked() {
                 self.start_selected();
             }
@@ -312,11 +314,14 @@ impl eframe::App for App {
                 });
             });
             if self.show_log {
-                egui::ScrollArea::vertical().max_height(140.0).stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
-                    for line in &self.log {
-                        ui.label(RichText::new(line).monospace().small());
-                    }
-                });
+                egui::ScrollArea::vertical().max_height(140.0).stick_to_bottom(true).auto_shrink(false).show(
+                    ui,
+                    |ui| {
+                        for line in &self.log {
+                            ui.label(RichText::new(line).monospace().small());
+                        }
+                    },
+                );
             }
         });
 

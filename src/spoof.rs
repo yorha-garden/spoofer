@@ -71,11 +71,8 @@ fn safe_components(name: &str) -> Result<Vec<String>, String> {
 pub fn plan(game: &Game, index: usize) -> Result<Plan, String> {
     let exe = game.executables.get(index).ok_or("no such executable entry")?;
     let root = games_root().join(sanitize_id(&game.id)?);
-    let args: Vec<String> = exe
-        .arguments
-        .as_deref()
-        .map(|a| a.split_whitespace().map(str::to_owned).collect())
-        .unwrap_or_default();
+    let args: Vec<String> =
+        exe.arguments.as_deref().map(|a| a.split_whitespace().map(str::to_owned).collect()).unwrap_or_default();
 
     let (exe_path, bundle) = if let Some(base) = exe.name.strip_prefix('>') {
         // Exact process-name match, usually paired with required arguments.
@@ -101,14 +98,7 @@ pub fn plan(game: &Game, index: usize) -> Result<Plan, String> {
     if !exe_path.starts_with(&root) || exe_path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(format!("refusing path outside {}", root.display()));
     }
-    Ok(Plan {
-        game_id: game.id.clone(),
-        game_name: game.name.clone(),
-        entry: exe.name.clone(),
-        exe_path,
-        bundle,
-        args,
-    })
+    Ok(Plan { game_id: game.id.clone(), game_name: game.name.clone(), entry: exe.name.clone(), exe_path, bundle, args })
 }
 
 fn sanitize_id(id: &str) -> Result<&str, String> {
@@ -123,11 +113,7 @@ fn sanitize_id(id: &str) -> Result<&str, String> {
 pub fn stub_path() -> Result<PathBuf, String> {
     let me = std::env::current_exe().map_err(|e| format!("cannot locate self: {e}"))?;
     let stub = me.with_file_name("spoof-stub");
-    if stub.is_file() {
-        Ok(stub)
-    } else {
-        Err(format!("spoof-stub not found at {}", stub.display()))
-    }
+    if stub.is_file() { Ok(stub) } else { Err(format!("spoof-stub not found at {}", stub.display())) }
 }
 
 /// Create the stand-in executable (and bundle, for `.app` entries).
