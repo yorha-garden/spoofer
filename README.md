@@ -1,0 +1,103 @@
+# YoRHa Spoofer
+
+A macOS port of [devAxri/Discord-Game-Spoofer](https://github.com/devAxri/Discord-Game-Spoofer),
+written in Rust. It makes Discord think you are playing a game, without installing it,
+mainly for Discord Quests that need a game running.
+
+It is not affiliated with Discord. Spoofing activity may break Discord's terms; use it at your own risk.
+
+## How it works
+
+Discord's desktop client downloads the list of detectable games from
+`https://discord.com/api/v10/applications/detectable`. Every game has one or more
+executable entries, such as `win64/foo-win64-shipping.exe` (win32) or `hearthstone.app` (darwin).
+
+The client passes **every** entry, win32 and darwin alike, to its native process
+observer. The observer matches running processes whose lower-cased path ends with
+that name. (This comes from the `setObservedGamesCallback` path in the current web
+bundle, which applies no `os` filter before calling `setObservedGamesCallback2`.)
+So Windows-only quest games can be matched on a Mac too.
+
+For each game you start, the spoofer:
+
+1. picks an executable entry (or the one you click),
+2. copies the small `spoof-stub` binary to
+   `~/Library/Application Support/YoRHa/spoofer/games/<app id>/<entry path>`,
+3. runs it. The stub is an accessory AppKit app (no Dock icon) with a small window,
+   like the upstream's `blank_window.exe`.
+
+Entry kinds:
+
+| Entry | Stand-in |
+| --- | --- |
+| `dir/game.exe` (win32) | plain file at `…/<id>/dir/game.exe` |
+| `name.app` (darwin) | real bundle `…/<id>/name.app/Contents/MacOS/name` with an `Info.plist`, so it registers with LaunchServices |
+| `>java` + `arguments` | file `…/<id>/java`, started with those arguments |
+
+The auto-pick prefers non-launcher win32 paths, then other plain paths, then `.app`
+bundles, then exact-name entries. Launcher entries come last because a launcher does not count as playing.
+
+Stand-ins stop when you press STOP or close the window. They also exit on their own
+within a second if the spoofer dies.
+
+## Tech stack
+
+- Rust 2024 edition, Cargo
+- [eframe/egui](https://github.com/emilk/egui) 0.37 for the window, using the YoRHa light palette
+- [objc2](https://github.com/madsmtm/objc2) AppKit bindings for the stub
+- `ureq` for HTTP, `serde_json` for the catalog
+
+## Setup and run
+
+```bash
+cargo build --release
+```
+
+```bash
+target/release/yorha-spoofer
+```
+
+The command line works without the window:
+
+```bash
+target/release/yorha-spoofer search hearthstone
+```
+
+```bash
+target/release/yorha-spoofer start 356875890958925834 --minutes 15
+```
+
+`start` takes an application id or an exact name. Its options are `--exe <n>` to choose
+an entry from `search`, `--minutes <m>` to stop automatically, and `--no-window`.
+`refresh` downloads the list again.
+
+To build an app bundle in `dist/`:
+
+```bash
+scripts/bundle.sh
+```
+
+## Environment variables
+
+None are needed. The spoofer sets two for the stub: `YORHA_SPOOF_TITLE` and `YORHA_SPOOF_WINDOW`.
+
+## Data
+
+- `~/Library/Application Support/YoRHa/spoofer/detectable.json` holds the cached catalog.
+  It refreshes after 24 hours, and a stale copy is used when offline.
+- `~/Library/Application Support/YoRHa/spoofer/games/` holds the stand-ins.
+  You can delete it at any time.
+
+## Differences from the upstream
+
+- The version check against the upstream's GitHub releases was dropped.
+- Entries are placed per application id, which avoids collisions between games.
+- Path checks are tuned for macOS: `~` and `...` inside names are allowed, while
+  `..` components, absolute paths, backslashes and symlink escapes are refused.
+- `.app` and `>name` entries are supported, not only win32 paths.
+
+## Tests
+
+```bash
+cargo test
+```
