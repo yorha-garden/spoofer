@@ -29,11 +29,9 @@ jobs:
       - run: cargo test --release
       - run: scripts/bundle.sh
 
-      # ditto keeps the bundle's code signature intact; plain zip does not.
-      - name: Zip the app
-        run: ditto -c -k --keepParent "dist/YoRHa Spoofer.app" "YoRHa-Spoofer-$VERSION-macos-arm64.zip"
+      - run: scripts/dmg.sh "YoRHa-Spoofer-$VERSION-macos-arm64.dmg"
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "YoRHa-Spoofer-$VERSION-macos-arm64.zip" --title "YoRHa Spoofer $VERSION" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" "YoRHa-Spoofer-$VERSION-macos-arm64.dmg" --title "YoRHa Spoofer $VERSION" --generate-notes
