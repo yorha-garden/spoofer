@@ -79,6 +79,34 @@ To build an app bundle in `dist/`:
 scripts/bundle.sh
 ```
 
+To pack that bundle into a DMG in `dist/`:
+
+```bash
+scripts/dmg.sh
+```
+
+## Releases
+
+Each release on GitHub has `YoRHa-Spoofer-<version>-macos-arm64.dmg` attached, for Apple Silicon Macs.
+Open it and drag `YoRHa Spoofer.app` onto the Applications shortcut.
+
+The app has an ad-hoc signature only, not an Apple Developer ID, so macOS blocks it the
+first time. Open it once, then allow it in System Settings → Privacy & Security → Open Anyway.
+Or clear the download flag:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/YoRHa Spoofer.app"
+```
+
+To cut a release, bump `version` in `Cargo.toml` through a PR, then tag the merge on `main`:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The Release workflow checks that the tag matches `Cargo.toml`, runs the tests, builds the bundle
+and the DMG, and publishes the release with the DMG attached.
+
 ## Environment variables
 
 None are needed. The spoofer sets two for the stub: `YORHA_SPOOF_TITLE` and `YORHA_SPOOF_WINDOW`.
