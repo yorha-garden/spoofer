@@ -1,17 +1,13 @@
 //! The window: search the detectable list, pick an executable, run stand-ins.
 
+mod theme;
+
 use crate::catalog::{self, Catalog, Game};
 use crate::spoof::{self, Running};
-use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
+use eframe::egui::{self, RichText};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
-
-// YoRHa palette (desktop-environment/native Palette.swift, light mode).
-const FIELD: Color32 = Color32::from_rgb(0xCA, 0xC5, 0xB0);
-const TEXT: Color32 = Color32::from_rgb(0x4A, 0x47, 0x41);
-const PANEL: Color32 = Color32::from_rgb(0xD6, 0xD2, 0xC1);
-const ACCENT: Color32 = Color32::from_rgb(0xBC, 0x9A, 0x5A);
-const ALERT: Color32 = Color32::from_rgb(0xBB, 0x3B, 0x36);
+use theme::{ALERT, AMBER};
 
 pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -38,41 +34,8 @@ struct App {
     show_log: bool,
 }
 
-fn theme(ctx: &egui::Context) {
-    let mut v = egui::Visuals::light();
-    v.panel_fill = FIELD;
-    v.window_fill = FIELD;
-    v.extreme_bg_color = PANEL;
-    v.faint_bg_color = PANEL;
-    v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = TEXT;
-    v.selection.stroke = Stroke::new(1.0, FIELD);
-    v.hyperlink_color = ACCENT;
-    for w in [
-        &mut v.widgets.noninteractive,
-        &mut v.widgets.inactive,
-        &mut v.widgets.hovered,
-        &mut v.widgets.active,
-        &mut v.widgets.open,
-    ] {
-        w.corner_radius = CornerRadius::ZERO;
-    }
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, TEXT.gamma_multiply(0.35));
-    v.widgets.inactive.bg_fill = PANEL;
-    v.widgets.inactive.weak_bg_fill = PANEL;
-    v.widgets.hovered.bg_fill = TEXT.gamma_multiply(0.25);
-    v.widgets.hovered.weak_bg_fill = TEXT.gamma_multiply(0.25);
-    v.widgets.active.bg_fill = TEXT;
-    v.widgets.active.weak_bg_fill = TEXT;
-    v.window_corner_radius = CornerRadius::ZERO;
-    v.menu_corner_radius = CornerRadius::ZERO;
-    // Pin light mode so eframe does not swap in its own dark visuals.
-    ctx.set_theme(egui::Theme::Light);
-    ctx.set_visuals_of(egui::Theme::Light, v);
-}
-
 fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text.to_uppercase()).strong().size(13.0).extra_letter_spacing(2.0));
+    ui.label(theme::caps(text, 13.0));
     ui.separator();
 }
 
@@ -85,7 +48,7 @@ fn now() -> String {
 
 impl App {
     fn new(ctx: &egui::Context) -> Self {
-        theme(ctx);
+        theme::apply(ctx);
         let (tx, rx) = channel();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
@@ -279,7 +242,7 @@ impl App {
         egui::Grid::new("running").num_columns(3).spacing([16.0, 6.0]).show(ui, |ui| {
             for (i, r) in self.running.iter().enumerate() {
                 ui.label(&r.plan.game_name);
-                ui.label(RichText::new(spoof::fmt_elapsed(r.started.elapsed().as_secs())).monospace().color(ACCENT));
+                ui.label(theme::mono(spoof::fmt_elapsed(r.started.elapsed().as_secs()), 13.0).color(AMBER));
                 if ui.button("STOP").clicked() {
                     stop = Some(i);
                 }
