@@ -158,7 +158,12 @@ pub fn show(ui: &mut egui::Ui, radar: &Radar, height: f32) {
         let elbow = pos2(if right { c.x + r + 22.0 } else { c.x - r - 22.0 }, p.y);
         let leader = Stroke::new(1.0, INK.gamma_multiply(0.6));
         painter.add(Shape::line(vec![p + vec2(if right { 9.0 } else { -9.0 }, 0.0), elbow], leader));
-        let name: String = blip.name.to_uppercase().chars().take(22).collect();
+        let upper = blip.name.to_uppercase();
+        let name: String = if upper.chars().count() > 22 {
+            upper.chars().take(21).chain(std::iter::once('…')).collect()
+        } else {
+            upper
+        };
         let align = if right { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER };
         painter.text(elbow + vec2(if right { 4.0 } else { -4.0 }, 0.0), align, name, theme::display(10.0), INK);
     }
