@@ -166,3 +166,75 @@ pub fn stamp(ui: &mut egui::Ui, age: f32) {
         ui.ctx().request_repaint();
     }
 }
+
+/// What one running card shows.
+pub struct Card<'a> {
+    pub name: &'a str,
+    pub id: &'a str,
+    pub pid: u32,
+    pub exe: &'a str,
+    pub secs: u64,
+}
+
+/// A running stand-in: pulsing marker, name, a timer ring that fills once a
+/// minute, pid and executable, and STOP. Returns true when STOP was clicked.
+pub fn running_card(ui: &mut egui::Ui, card: &Card) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 78.0), Sense::hover());
+    let time = ui.input(|i| i.time) as f32;
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, BONE_RAISED.gamma_multiply(0.45));
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::hairline(0.35)), egui::StrokeKind::Inside);
+    deco::brackets(p, rect.shrink(3.0), 8.0, Stroke::new(1.2, INK));
+
+    // Marker that breathes while the stand-in is alive.
+    let d = pos2(rect.left() + 28.0, rect.center().y);
+    let pulse = 0.55 + 0.45 * (time * 2.2).sin().abs();
+    let s = 9.0;
+    p.add(Shape::convex_polygon(
+        vec![d + vec2(0.0, -s), d + vec2(s, 0.0), d + vec2(0.0, s), d + vec2(-s, 0.0)],
+        AMBER.gamma_multiply(pulse),
+        Stroke::new(1.5, INK),
+    ));
+
+    let split = rect.left() + (rect.width() * 0.4).max(220.0);
+    let name_w = split - rect.left() - 64.0;
+    let title = single_line(ui, &card.name.to_uppercase(), theme::display(15.0), INK, 2.4, name_w);
+    p.galley(pos2(rect.left() + 52.0, rect.center().y - 20.0), title, INK);
+    p.text(
+        pos2(rect.left() + 52.0, rect.center().y + 6.0),
+        Align2::LEFT_TOP,
+        format!("APP ID  {}", card.id),
+        FontId::monospace(11.0),
+        theme::hairline(0.7),
+    );
+    p.vline(split, rect.y_range().shrink(14.0), Stroke::new(1.0, theme::hairline(0.4)));
+
+    // Timer ring: a full turn per minute around the elapsed time.
+    let c = pos2(split + 52.0, rect.center().y);
+    let r = 29.0;
+    p.circle_stroke(c, r, Stroke::new(3.0, theme::hairline(0.18)));
+    let frac = (card.secs % 60) as f32 / 60.0 + time.fract() / 60.0;
+    let n = (64.0 * frac).ceil().max(2.0) as usize;
+    let arc: Vec<_> = (0..=n)
+        .map(|i| {
+            c + egui::Vec2::angled(-std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac * i as f32 / n as f32)
+                * r
+        })
+        .collect();
+    p.add(Shape::line(arc, Stroke::new(3.0, AMBER)));
+    p.text(c, Align2::CENTER_CENTER, crate::spoof::fmt_elapsed(card.secs), FontId::monospace(12.0), INK);
+
+    let info_x = c.x + r + 24.0;
+    let info_w = rect.right() - 140.0 - info_x;
+    let pid = single_line(ui, &format!("PID  {}", card.pid), FontId::monospace(12.0), INK, 0.0, info_w);
+    p.galley(pos2(info_x, rect.center().y - 18.0), pid, INK);
+    let exe = single_line(ui, &format!("EXE  {}", card.exe), FontId::monospace(12.0), INK, 0.0, info_w);
+    p.galley(pos2(info_x, rect.center().y + 3.0), exe, INK);
+
+    let stop = Rect::from_center_size(pos2(rect.right() - 70.0, rect.center().y), vec2(112.0, 46.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(stop), |ui| {
+        bracket_button(ui, "STOP", Tone::Danger, stop.size(), true)
+    })
+    .inner
+    .clicked()
+}

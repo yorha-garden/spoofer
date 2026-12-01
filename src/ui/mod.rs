@@ -226,7 +226,7 @@ impl App {
         ui.horizontal(|ui| {
             widgets::title_diamond(ui, 11.0, if busy { AMBER } else { egui::Color32::TRANSPARENT });
             ui.vertical(|ui| {
-                let width = ui.available_width() - if busy { 180.0 } else { 0.0 };
+                let width = ui.available_width();
                 let title =
                     list::single_line(ui, &game.name.to_uppercase(), theme::display(22.0), theme::INK, 3.0, width);
                 ui.label(title);
@@ -356,20 +356,25 @@ impl App {
     fn running_panel(&mut self, ui: &mut egui::Ui) {
         deco::section(ui, "Running");
         if self.running.is_empty() {
-            ui.label("Nothing running.");
+            ui.label(theme::caps("No active links", 11.0).color(theme::hairline(0.75)));
+            ui.label(RichText::new("Started stand-ins appear here with their uptime.").color(theme::hairline(0.75)));
             return;
         }
         let mut stop = None;
-        egui::Grid::new("running").num_columns(3).spacing([16.0, 6.0]).show(ui, |ui| {
-            for (i, r) in self.running.iter().enumerate() {
-                ui.label(&r.plan.game_name);
-                ui.label(theme::mono(spoof::fmt_elapsed(r.started.elapsed().as_secs()), 13.0).color(AMBER));
-                if widgets::bracket_button(ui, "STOP", widgets::Tone::Danger, egui::vec2(96.0, 34.0), true).clicked() {
-                    stop = Some(i);
-                }
-                ui.end_row();
+        ui.spacing_mut().item_spacing.y = 12.0;
+        for (i, r) in self.running.iter().enumerate() {
+            let exe = r.plan.exe_path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            let card = widgets::Card {
+                name: &r.plan.game_name,
+                id: &r.plan.game_id,
+                pid: r.pid(),
+                exe: &exe,
+                secs: r.started.elapsed().as_secs(),
+            };
+            if widgets::running_card(ui, &card) {
+                stop = Some(i);
             }
-        });
+        }
         if let Some(i) = stop {
             let r = self.running.remove(i);
             let name = r.plan.game_name.clone();
