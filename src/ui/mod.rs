@@ -226,12 +226,15 @@ impl App {
         ui.horizontal(|ui| {
             widgets::title_diamond(ui, 11.0, if busy { AMBER } else { egui::Color32::TRANSPARENT });
             ui.vertical(|ui| {
-                let width = ui.available_width();
+                let width = ui.available_width() - if busy { 180.0 } else { 0.0 };
                 let title =
                     list::single_line(ui, &game.name.to_uppercase(), theme::display(22.0), theme::INK, 3.0, width);
                 ui.label(title);
                 ui.label(theme::mono(format!("APP ID  {}", game.id), 12.0).color(theme::hairline(0.75)));
             });
+            if let Some(r) = self.running.iter().find(|r| r.plan.game_id == game.id) {
+                widgets::stamp(ui, r.started.elapsed().as_secs_f32());
+            }
         });
         ui.add_space(12.0);
 

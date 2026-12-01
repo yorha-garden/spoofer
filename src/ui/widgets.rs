@@ -139,3 +139,30 @@ pub fn title_diamond(ui: &mut egui::Ui, size: f32, fill: egui::Color32) {
         Stroke::new(2.0, AMBER),
     ));
 }
+
+/// A rubber-stamp "ACTIVE" mark. `age` is seconds since the stand-in started:
+/// the stamp drops in large and faint, then settles slightly askew.
+pub fn stamp(ui: &mut egui::Ui, age: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(170.0, 64.0), Sense::hover());
+    let t = (age / 0.4).clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let scale = 1.0 + 0.9 * (1.0 - ease);
+    let angle = -0.14 - 0.12 * (1.0 - ease);
+    let color = ALERT.gamma_multiply(0.25 + 0.75 * ease);
+
+    let galley = single_line(ui, "ACTIVE", theme::display(22.0 * scale), color, 4.0 * scale, f32::INFINITY);
+    let c = rect.center();
+    let half = galley.size() / 2.0 + vec2(14.0, 8.0) * scale;
+    let rot = egui::emath::Rot2::from_angle(angle);
+    let corners = |h: egui::Vec2| -> Vec<egui::Pos2> {
+        [vec2(-h.x, -h.y), vec2(h.x, -h.y), vec2(h.x, h.y), vec2(-h.x, h.y)].into_iter().map(|v| c + rot * v).collect()
+    };
+    let p = ui.painter();
+    p.add(Shape::closed_line(corners(half), Stroke::new(2.5, color)));
+    p.add(Shape::closed_line(corners(half - vec2(4.0, 4.0)), Stroke::new(1.0, color)));
+    let pos = c - galley.size() / 2.0;
+    p.add(egui::epaint::TextShape::new(pos, galley, color).with_angle_and_anchor(angle, Align2::CENTER_CENTER));
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+}
