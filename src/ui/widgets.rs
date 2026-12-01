@@ -1,0 +1,141 @@
+//! Interactive pieces in the YoRHa style: bracketed buttons, radio rows, the path box.
+
+use super::deco::{self, lerp_color};
+use super::list::single_line;
+use super::theme::{self, ALERT, AMBER, BONE_RAISED, BONE_RECESSED, BRIGHT, INK};
+use eframe::egui::{self, Align2, FontId, Rect, Response, Sense, Shape, Stroke, pos2, vec2};
+
+#[derive(Clone, Copy)]
+pub enum Tone {
+    Primary,
+    Danger,
+}
+
+/// A filled button with corner brackets that spread on hover and sink on press.
+pub fn bracket_button(ui: &mut egui::Ui, label: &str, tone: Tone, size: egui::Vec2, enabled: bool) -> Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (outer, resp) = ui.allocate_exact_size(size, sense);
+    if !ui.is_rect_visible(outer) {
+        return resp;
+    }
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), enabled && resp.hovered(), 0.12);
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let rect = outer.shrink(5.0).translate(vec2(0.0, if pressed { 1.0 } else { 0.0 }));
+
+    let (base, text) = match (tone, enabled) {
+        (_, false) => (BONE_RECESSED, theme::hairline(0.55)),
+        (Tone::Primary, true) => (AMBER, BRIGHT),
+        (Tone::Danger, true) => (ALERT, BRIGHT),
+    };
+    let fill = lerp_color(base, BRIGHT, 0.12 * hov);
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, fill);
+    p.rect_stroke(rect.shrink(3.0), 0.0, Stroke::new(1.0, BRIGHT.gamma_multiply(0.35)), egui::StrokeKind::Inside);
+    deco::brackets(
+        p,
+        rect.expand(2.0 + 2.5 * hov),
+        7.0,
+        Stroke::new(1.5, if enabled { INK } else { theme::hairline(0.5) }),
+    );
+    let font = theme::display((size.y * 0.36).clamp(11.0, 20.0));
+    let spaced = single_line(ui, label, font, text, size.y * 0.18, rect.width());
+    p.galley(rect.center() - spaced.size() / 2.0, spaced, text);
+    resp
+}
+
+/// One executable entry: a radio mark, the entry text, and an optional right-hand tag.
+pub fn radio_row(
+    ui: &mut egui::Ui,
+    chosen: bool,
+    enabled: bool,
+    text: &str,
+    tag: Option<(&str, egui::Color32)>,
+) -> Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), sense);
+    let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), chosen, 0.15);
+    let p = ui.painter();
+    if sel > 0.0 {
+        p.rect_filled(rect, 0.0, AMBER.gamma_multiply(0.3 * sel));
+    } else if enabled && resp.hovered() {
+        p.rect_filled(rect, 0.0, INK.gamma_multiply(0.05));
+    }
+    let c = pos2(rect.left() + 16.0, rect.center().y);
+    let ink = if enabled { INK } else { theme::hairline(0.5) };
+    p.circle_stroke(c, 6.0, Stroke::new(1.2, ink));
+    if sel > 0.0 {
+        p.circle_filled(c, 3.5 * sel, AMBER);
+    }
+    let tag_w = if tag.is_some() { 90.0 } else { 0.0 };
+    let galley = single_line(ui, text, FontId::monospace(12.0), ink, 0.0, rect.width() - 40.0 - tag_w);
+    let pos = pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0);
+    let width = galley.size().x;
+    p.galley(pos, galley, ink);
+    if !enabled {
+        p.hline(pos.x..=pos.x + width, rect.center().y, Stroke::new(1.0, ALERT.gamma_multiply(0.8)));
+    }
+    if let Some((tag, color)) = tag {
+        p.text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, tag, theme::display(10.0), color);
+    }
+    resp
+}
+
+/// Read-only path with a copy control on the right. Returns true when copy was clicked.
+pub fn path_box(ui: &mut egui::Ui, path: &str, copied: bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, BONE_RAISED.gamma_multiply(0.6));
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::hairline(0.4)), egui::StrokeKind::Inside);
+    let button = Rect::from_min_max(pos2(rect.right() - 74.0, rect.top()), rect.right_bottom());
+    // Show the home folder as ~ so the file name at the end stays visible; hover for the full path.
+    let home = std::env::var("HOME").unwrap_or_default();
+    let shown = match path.strip_prefix(&home) {
+        Some(rest) if !home.is_empty() => format!("~{rest}"),
+        _ => path.to_owned(),
+    };
+    let galley = single_line(ui, &shown, FontId::monospace(11.5), INK, 0.0, rect.width() - 96.0);
+    p.galley(pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, INK);
+    let text_area = Rect::from_min_max(rect.min, pos2(rect.right() - 74.0, rect.bottom()));
+    ui.interact(text_area, ui.scope_id().with(("path", path)), Sense::hover()).on_hover_text(path);
+
+    let resp = ui.interact(button, ui.scope_id().with(("copy", path)), Sense::click());
+    let hov = resp.hovered();
+    let p = ui.painter();
+    p.vline(button.left(), rect.y_range().shrink(6.0), Stroke::new(1.0, theme::hairline(0.4)));
+    let color = if copied {
+        AMBER
+    } else if hov {
+        INK
+    } else {
+        theme::hairline(0.75)
+    };
+    // Two overlapping sheets, then the word.
+    let icon = pos2(button.left() + 16.0, rect.center().y);
+    for off in [vec2(-2.0, -2.0), vec2(2.0, 2.0)] {
+        p.rect_stroke(
+            Rect::from_center_size(icon + off, vec2(8.0, 10.0)),
+            0.0,
+            Stroke::new(1.2, color),
+            egui::StrokeKind::Inside,
+        );
+    }
+    p.text(
+        pos2(button.left() + 28.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        if copied { "COPIED" } else { "COPY" },
+        theme::display(10.0),
+        color,
+    );
+    resp.clicked()
+}
+
+/// Small outlined diamond used as a title marker.
+pub fn title_diamond(ui: &mut egui::Ui, size: f32, fill: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size * 2.4, size * 2.4), Sense::hover());
+    let c = rect.center();
+    ui.painter().add(Shape::convex_polygon(
+        vec![c + vec2(0.0, -size), c + vec2(size, 0.0), c + vec2(0.0, size), c + vec2(-size, 0.0)],
+        fill,
+        Stroke::new(2.0, AMBER),
+    ));
+}

@@ -4,6 +4,7 @@ mod deco;
 mod list;
 mod radar;
 mod theme;
+mod widgets;
 
 use crate::catalog::{self, Catalog, Game};
 use crate::spoof::{self, Running};
@@ -34,6 +35,7 @@ struct App {
     chosen_exe: Option<usize>,
     running: Vec<Running>,
     beacon: Option<egui::TextureHandle>,
+    copied_at: Option<f64>,
     show_window: bool,
     log: Vec<String>,
     show_log: bool,
@@ -73,6 +75,7 @@ impl App {
             chosen_exe: None,
             running: Vec::new(),
             beacon: load_beacon(ctx),
+            copied_at: None,
             show_window: true,
             log: Vec::new(),
             show_log: false,
@@ -218,50 +221,93 @@ impl App {
             return;
         };
         let game = self.games[gi].clone();
-        ui.label(RichText::new(&game.name).size(18.0).strong());
-        ui.label(RichText::new(format!("application id {}", game.id)).small());
-        ui.add_space(8.0);
-        ui.label("Executable entries — the stand-in runs from a path ending in the chosen one:");
+        let busy = self.running.iter().any(|r| r.plan.game_id == game.id);
+
+        ui.horizontal(|ui| {
+            widgets::title_diamond(ui, 11.0, if busy { AMBER } else { egui::Color32::TRANSPARENT });
+            ui.vertical(|ui| {
+                let width = ui.available_width();
+                let title =
+                    list::single_line(ui, &game.name.to_uppercase(), theme::display(22.0), theme::INK, 3.0, width);
+                ui.label(title);
+                ui.label(theme::mono(format!("APP ID  {}", game.id), 12.0).color(theme::hairline(0.75)));
+            });
+        });
+        ui.add_space(12.0);
+
         let auto = spoof::auto_pick(&game);
         let current = self.chosen_exe.or(auto);
-        egui::ScrollArea::vertical().max_height(220.0).id_salt("exes").show(ui, |ui| {
-            for (i, exe) in game.executables.iter().enumerate() {
-                let ok = spoof::plan(&game, i);
-                let mut text = format!("[{}] {}", exe.os, exe.name);
-                if let Some(a) = &exe.arguments {
-                    text += &format!("   args: {a}");
-                }
-                if exe.is_launcher {
-                    text += "   (launcher)";
-                }
-                if Some(i) == auto {
-                    text += "   ← auto";
-                }
-                let mut rich = RichText::new(text).monospace();
-                if ok.is_err() {
-                    rich = rich.strikethrough().color(ALERT);
-                }
-                let r = ui.add_enabled(ok.is_ok(), egui::Button::selectable(current == Some(i), rich));
-                if let Err(e) = &ok {
-                    r.on_disabled_hover_text(e.as_str());
-                } else if r.clicked() {
-                    self.chosen_exe = Some(i);
-                }
-            }
+        let label = |ui: &mut egui::Ui, text: &str| {
+            ui.add_sized([120.0, 20.0], egui::Label::new(theme::caps(text, 11.0).color(theme::hairline(0.8))));
+        };
+        ui.horizontal_top(|ui| {
+            label(ui, "Executable");
+            egui::Frame::new()
+                .fill(theme::BONE_RAISED.gamma_multiply(0.6))
+                .stroke(egui::Stroke::new(1.0, theme::hairline(0.4)))
+                .inner_margin(4)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(180.0).id_salt("exes").show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (i, exe) in game.executables.iter().enumerate() {
+                            let ok = spoof::plan(&game, i);
+                            let mut text = format!("[{}] {}", exe.os, exe.name);
+                            if let Some(a) = &exe.arguments {
+                                text += &format!("  {a}");
+                            }
+                            let tag = if ok.is_err() {
+                                Some(("UNUSABLE", ALERT))
+                            } else if Some(i) == auto {
+                                Some(("AUTO", AMBER))
+                            } else if exe.is_launcher {
+                                Some(("LAUNCHER", theme::hairline(0.7)))
+                            } else {
+                                None
+                            };
+                            let r = widgets::radio_row(ui, current == Some(i), ok.is_ok(), &text, tag);
+                            if let Err(e) = &ok {
+                                r.on_hover_text(e.as_str());
+                            } else if r.clicked() {
+                                self.chosen_exe = Some(i);
+                            }
+                        }
+                    });
+                });
         });
         ui.add_space(8.0);
         if let Some(Ok(plan)) = current.map(|i| spoof::plan(&game, i)) {
-            ui.label(RichText::new(plan.exe_path.display().to_string()).small().monospace());
+            ui.horizontal(|ui| {
+                label(ui, "Path preview");
+                let path = plan.exe_path.display().to_string();
+                let now = ui.input(|i| i.time);
+                let copied = self.copied_at.is_some_and(|t| now - t < 1.5);
+                if widgets::path_box(ui, &path, copied) {
+                    ui.ctx().copy_text(path);
+                    self.copied_at = Some(now);
+                    self.log("Copied the stand-in path.");
+                }
+                if copied {
+                    ui.ctx().request_repaint_after(Duration::from_millis(250));
+                }
+            });
         }
-        ui.add_space(8.0);
+        ui.add_space(14.0);
         ui.horizontal(|ui| {
-            let busy = self.running.iter().any(|r| r.plan.game_id == game.id);
-            let start =
-                ui.add_enabled(!busy && current.is_some(), egui::Button::new(RichText::new("  START  ").strong()));
+            let label = if busy { "RUNNING" } else { "START" };
+            let start = widgets::bracket_button(
+                ui,
+                label,
+                widgets::Tone::Primary,
+                egui::vec2(240.0, 50.0),
+                !busy && current.is_some(),
+            );
             if start.clicked() {
                 self.start_selected();
             }
-            ui.checkbox(&mut self.show_window, "Show stand-in window");
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.checkbox(&mut self.show_window, theme::caps("Show stand-in window", 11.0));
         });
     }
 
@@ -315,7 +361,7 @@ impl App {
             for (i, r) in self.running.iter().enumerate() {
                 ui.label(&r.plan.game_name);
                 ui.label(theme::mono(spoof::fmt_elapsed(r.started.elapsed().as_secs()), 13.0).color(AMBER));
-                if ui.button("STOP").clicked() {
+                if widgets::bracket_button(ui, "STOP", widgets::Tone::Danger, egui::vec2(96.0, 34.0), true).clicked() {
                     stop = Some(i);
                 }
                 ui.end_row();

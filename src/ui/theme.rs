@@ -14,6 +14,7 @@ pub const BONE_RECESSED: Color32 = Color32::from_rgb(0xB5, 0xB0, 0x9A);
 pub const INK: Color32 = Color32::from_rgb(0x4A, 0x47, 0x41);
 pub const AMBER: Color32 = Color32::from_rgb(0xBC, 0x9A, 0x5A);
 pub const ALERT: Color32 = Color32::from_rgb(0xBB, 0x3B, 0x36);
+pub const BRIGHT: Color32 = Color32::from_rgb(0xEF, 0xEB, 0xDB);
 
 /// Faint ink for grids and rules drawn over the bone field.
 pub fn hairline(alpha: f32) -> Color32 {
