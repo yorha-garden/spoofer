@@ -1,6 +1,7 @@
 //! The window: search the detectable list, pick an executable, run stand-ins.
 
 mod deco;
+mod list;
 mod radar;
 mod theme;
 
@@ -153,34 +154,56 @@ impl App {
     fn games_panel(&mut self, ui: &mut egui::Ui) {
         deco::framed_title(ui, "Detectable games");
         ui.add_space(8.0);
-        let resp =
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search…").desired_width(f32::INFINITY));
-        if resp.changed() {
+        if list::search(ui, &mut self.search).changed() {
             self.refilter();
         }
-        ui.add_space(4.0);
+        ui.add_space(8.0);
         if self.loading.is_some() {
             let dots = ".".repeat(1 + (ui.input(|i| i.time) * 3.0) as usize % 3);
             ui.label(theme::caps(&format!("Establishing link{dots}"), 11.0).color(AMBER));
             ui.label("Downloading Discord's list of detectable games.");
             return;
         }
-        let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
-        let mut clicked = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, row_h, self.filtered.len(), |ui, range| {
+        // Up/Down walk the filtered list and keep the selection in view.
+        let step = ui.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                1
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                -1
+            } else {
+                0
+            }
+        });
+        let mut picked = None;
+        let mut scroll_to = None;
+        if step != 0 && !self.filtered.is_empty() {
+            let pos = self.selected.and_then(|gi| self.filtered.iter().position(|&x| x == gi));
+            let next = match pos {
+                Some(p) => (p as i64 + step).clamp(0, self.filtered.len() as i64 - 1) as usize,
+                None => 0,
+            };
+            picked = Some(self.filtered[next]);
+            scroll_to = Some(next);
+        }
+
+        let row_h = list::ROW_HEIGHT;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut area = egui::ScrollArea::vertical().auto_shrink(false);
+        if let Some(i) = scroll_to {
+            let view = ui.available_height();
+            area = area.vertical_scroll_offset((i as f32 * row_h - view / 2.0 + row_h / 2.0).max(0.0));
+        }
+        area.show_rows(ui, row_h, self.filtered.len(), |ui, range| {
             for &gi in &self.filtered[range] {
-                let sel = self.selected == Some(gi);
-                // An empty right_text pushes a growing spacer, so the name sits left.
-                let label = egui::Button::selectable(sel, self.games[gi].name.as_str())
-                    .truncate()
-                    .right_text("")
-                    .min_size(egui::vec2(ui.available_width(), row_h - 2.0));
-                if ui.add(label).clicked() {
-                    clicked = Some(gi);
+                let game = &self.games[gi];
+                if list::row(ui, &game.id, &game.name, self.selected == Some(gi)).clicked() {
+                    picked = Some(gi);
                 }
             }
         });
-        if let Some(gi) = clicked {
+        if let Some(gi) = picked
+            && self.selected != Some(gi)
+        {
             self.selected = Some(gi);
             self.chosen_exe = None;
             let name = self.games[gi].name.clone();
