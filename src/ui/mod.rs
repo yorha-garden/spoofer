@@ -1,5 +1,6 @@
 //! The window: search the detectable list, pick an executable, run stand-ins.
 
+mod deco;
 mod theme;
 
 use crate::catalog::{self, Catalog, Game};
@@ -32,11 +33,6 @@ struct App {
     show_window: bool,
     log: Vec<String>,
     show_log: bool,
-}
-
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(theme::caps(text, 13.0));
-    ui.separator();
 }
 
 fn now() -> String {
@@ -141,7 +137,8 @@ impl App {
     }
 
     fn games_panel(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Detectable games");
+        deco::framed_title(ui, "Detectable games");
+        ui.add_space(8.0);
         let resp =
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search…").desired_width(f32::INFINITY));
         if resp.changed() {
@@ -179,7 +176,7 @@ impl App {
     }
 
     fn details_panel(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Details");
+        deco::section(ui, "Details");
         let Some(gi) = self.selected else {
             ui.label("Pick a game on the left. The list covers every game Discord can detect.");
             return;
@@ -233,7 +230,7 @@ impl App {
     }
 
     fn running_panel(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Running");
+        deco::section(ui, "Running");
         if self.running.is_empty() {
             ui.label("Nothing running.");
             return;
@@ -262,18 +259,13 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll();
 
-        egui::Panel::left("games").resizable(true).default_size(320.0).min_size(220.0).show(ui, |ui| {
-            ui.add_space(6.0);
-            self.games_panel(ui);
-        });
-
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{} games · {} running", self.games.len(), self.running.len())).small());
+                let counts = format!("{} games · {} running", deco::count(self.games.len()), self.running.len());
+                ui.label(theme::caps(&counts, 11.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button(if self.show_log { "Hide log" } else { "Show log" }).clicked() {
-                        self.show_log = !self.show_log;
-                    }
+                    deco::switch(ui, &mut self.show_log);
+                    ui.label(theme::caps("Show log", 11.0));
                 });
             });
             if self.show_log {
@@ -288,8 +280,15 @@ impl eframe::App for App {
             }
         });
 
+        egui::Panel::left("games").resizable(true).default_size(320.0).min_size(220.0).show(ui, |ui| {
+            deco::hex_grid(ui.painter(), ui.clip_rect(), 18.0);
+            ui.add_space(10.0);
+            self.games_panel(ui);
+        });
+
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.add_space(6.0);
+            deco::hex_grid(ui.painter(), ui.clip_rect(), 18.0);
+            ui.add_space(10.0);
             self.details_panel(ui);
             ui.add_space(16.0);
             self.running_panel(ui);

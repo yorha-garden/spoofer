@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub const BONE: Color32 = Color32::from_rgb(0xCA, 0xC5, 0xB0);
 pub const BONE_RAISED: Color32 = Color32::from_rgb(0xD6, 0xD2, 0xC1);
+pub const BONE_RECESSED: Color32 = Color32::from_rgb(0xB5, 0xB0, 0x9A);
 pub const INK: Color32 = Color32::from_rgb(0x4A, 0x47, 0x41);
 pub const AMBER: Color32 = Color32::from_rgb(0xBC, 0x9A, 0x5A);
 pub const ALERT: Color32 = Color32::from_rgb(0xBB, 0x3B, 0x36);
