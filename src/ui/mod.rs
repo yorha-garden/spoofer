@@ -1,6 +1,7 @@
 //! The window: search the detectable list, pick an executable, run stand-ins.
 
 mod deco;
+mod radar;
 mod theme;
 
 use crate::catalog::{self, Catalog, Game};
@@ -14,8 +15,8 @@ pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("YoRHa Spoofer")
-            .with_inner_size([980.0, 620.0])
-            .with_min_inner_size([760.0, 440.0]),
+            .with_inner_size([1200.0, 780.0])
+            .with_min_inner_size([900.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native("YoRHa Spoofer", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))))
@@ -24,6 +25,7 @@ pub fn run() -> Result<(), String> {
 
 struct App {
     loading: Option<Receiver<Result<Catalog, String>>>,
+    source: String,
     games: Vec<Game>,
     filtered: Vec<usize>,
     search: String,
@@ -53,6 +55,7 @@ impl App {
         });
         let mut app = Self {
             loading: Some(rx),
+            source: String::new(),
             games: Vec::new(),
             filtered: Vec::new(),
             search: String::new(),
@@ -94,6 +97,7 @@ impl App {
             match result {
                 Ok(cat) => {
                     self.log(format!("Loaded {} detectable games from {}.", cat.games.len(), cat.source));
+                    self.source = cat.source;
                     self.games = cat.games;
                     self.refilter();
                 }
@@ -146,10 +150,9 @@ impl App {
         }
         ui.add_space(4.0);
         if self.loading.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Loading list…");
-            });
+            let dots = ".".repeat(1 + (ui.input(|i| i.time) * 3.0) as usize % 3);
+            ui.label(theme::caps(&format!("Establishing link{dots}"), 11.0).color(AMBER));
+            ui.label("Downloading Discord's list of detectable games.");
             return;
         }
         let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
@@ -229,6 +232,24 @@ impl App {
         });
     }
 
+    fn radar(&self, ui: &mut egui::Ui) {
+        let status = if self.loading.is_some() {
+            radar::Status::Linking
+        } else if self.running.is_empty() {
+            radar::Status::Idle
+        } else {
+            radar::Status::Active
+        };
+        let info = radar::Radar {
+            status,
+            blips: self.running.iter().map(|r| radar::Blip { id: &r.plan.game_id, name: &r.plan.game_name }).collect(),
+            catalog: self.games.len(),
+            source: &self.source,
+            uptime: self.running.iter().map(|r| r.started.elapsed().as_secs()).max(),
+        };
+        radar::show(ui, &info, 200.0);
+    }
+
     fn running_panel(&mut self, ui: &mut egui::Ui) {
         deco::section(ui, "Running");
         if self.running.is_empty() {
@@ -289,12 +310,21 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| {
             deco::hex_grid(ui.painter(), ui.clip_rect(), 18.0);
             ui.add_space(10.0);
-            self.details_panel(ui);
-            ui.add_space(16.0);
-            self.running_panel(ui);
+            self.radar(ui);
+            ui.add_space(14.0);
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                self.details_panel(ui);
+                ui.add_space(16.0);
+                self.running_panel(ui);
+            });
         });
 
-        if !self.running.is_empty() {
+        // Animate only while something moves and the window is in front; otherwise
+        // tick once a second for the timers, or not at all.
+        let moving = self.loading.is_some() || !self.running.is_empty();
+        if moving && ui.input(|i| i.focused) {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+        } else if !self.running.is_empty() {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
     }
