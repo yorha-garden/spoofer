@@ -32,9 +32,18 @@ struct App {
     selected: Option<usize>,
     chosen_exe: Option<usize>,
     running: Vec<Running>,
+    beacon: Option<egui::TextureHandle>,
     show_window: bool,
     log: Vec<String>,
     show_log: bool,
+}
+
+/// The empty-state line art: a white alpha mask, tinted when drawn.
+fn load_beacon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(include_bytes!("../../assets/beacon.png")).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture("beacon", color, egui::TextureOptions::LINEAR))
 }
 
 fn now() -> String {
@@ -62,6 +71,7 @@ impl App {
             selected: None,
             chosen_exe: None,
             running: Vec::new(),
+            beacon: load_beacon(ctx),
             show_window: true,
             log: Vec::new(),
             show_log: false,
@@ -181,7 +191,7 @@ impl App {
     fn details_panel(&mut self, ui: &mut egui::Ui) {
         deco::section(ui, "Details");
         let Some(gi) = self.selected else {
-            ui.label("Pick a game on the left. The list covers every game Discord can detect.");
+            self.empty_state(ui);
             return;
         };
         let game = self.games[gi].clone();
@@ -229,6 +239,27 @@ impl App {
                 self.start_selected();
             }
             ui.checkbox(&mut self.show_window, "Show stand-in window");
+        });
+    }
+
+    fn empty_state(&self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(8.0);
+            if let Some(tex) = &self.beacon {
+                let side = ui.available_width().min(220.0);
+                ui.add(
+                    egui::Image::new(tex)
+                        .fit_to_exact_size(egui::vec2(side, side))
+                        .tint(theme::INK.gamma_multiply(0.7)),
+                );
+            }
+            ui.add_space(6.0);
+            ui.label(theme::caps("No target selected", 13.0));
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Pick a game on the left. The list covers every game Discord can detect.")
+                    .color(theme::hairline(0.8)),
+            );
         });
     }
 
