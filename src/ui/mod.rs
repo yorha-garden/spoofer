@@ -361,7 +361,6 @@ impl App {
             return;
         }
         let mut stop = None;
-        ui.spacing_mut().item_spacing.y = 12.0;
         for (i, r) in self.running.iter().enumerate() {
             let exe = r.plan.exe_path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
             let card = widgets::Card {
@@ -374,6 +373,7 @@ impl App {
             if widgets::running_card(ui, &card) {
                 stop = Some(i);
             }
+            ui.add_space(10.0);
         }
         if let Some(i) = stop {
             let r = self.running.remove(i);

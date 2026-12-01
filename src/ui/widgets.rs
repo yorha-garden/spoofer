@@ -15,9 +15,17 @@ pub enum Tone {
 pub fn bracket_button(ui: &mut egui::Ui, label: &str, tone: Tone, size: egui::Vec2, enabled: bool) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (outer, resp) = ui.allocate_exact_size(size, sense);
+    paint_button(ui, outer, &resp, label, tone, enabled);
+    resp
+}
+
+/// Draw a bracket button into `outer` for an existing response, without allocating
+/// layout space (used to place STOP inside a painted card).
+fn paint_button(ui: &egui::Ui, outer: Rect, resp: &Response, label: &str, tone: Tone, enabled: bool) {
     if !ui.is_rect_visible(outer) {
-        return resp;
+        return;
     }
+    let size = outer.size();
     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), enabled && resp.hovered(), 0.12);
     let pressed = enabled && resp.is_pointer_button_down_on();
     let rect = outer.shrink(5.0).translate(vec2(0.0, if pressed { 1.0 } else { 0.0 }));
@@ -40,7 +48,6 @@ pub fn bracket_button(ui: &mut egui::Ui, label: &str, tone: Tone, size: egui::Ve
     let font = theme::display((size.y * 0.36).clamp(11.0, 20.0));
     let spaced = single_line(ui, label, font, text, size.y * 0.18, rect.width());
     p.galley(rect.center() - spaced.size() / 2.0, spaced, text);
-    resp
 }
 
 /// One executable entry: a radio mark, the entry text, and an optional right-hand tag.
@@ -232,9 +239,7 @@ pub fn running_card(ui: &mut egui::Ui, card: &Card) -> bool {
     p.galley(pos2(info_x, rect.center().y + 3.0), exe, INK);
 
     let stop = Rect::from_center_size(pos2(rect.right() - 70.0, rect.center().y), vec2(112.0, 46.0));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(stop), |ui| {
-        bracket_button(ui, "STOP", Tone::Danger, stop.size(), true)
-    })
-    .inner
-    .clicked()
+    let resp = ui.interact(stop, ui.scope_id().with(("stop", card.id)), Sense::click());
+    paint_button(ui, stop, &resp, "STOP", Tone::Danger, true);
+    resp.clicked()
 }
