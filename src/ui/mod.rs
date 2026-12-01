@@ -398,14 +398,29 @@ impl eframe::App for App {
                 });
             });
             if self.show_log {
-                egui::ScrollArea::vertical().max_height(140.0).stick_to_bottom(true).auto_shrink(false).show(
-                    ui,
-                    |ui| {
-                        for line in &self.log {
-                            ui.label(RichText::new(line).monospace().small());
-                        }
-                    },
-                );
+                egui::Frame::new()
+                    .fill(theme::BONE_RECESSED.gamma_multiply(0.45))
+                    .stroke(egui::Stroke::new(1.0, theme::hairline(0.35)))
+                    .inner_margin(8)
+                    .outer_margin(egui::Margin { top: 4, bottom: 6, ..Default::default() })
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(140.0).stick_to_bottom(true).auto_shrink(false).show(
+                            ui,
+                            |ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                for line in &self.log {
+                                    // Lines look like "[12:34:56] message": time in amber, message in ink.
+                                    let (time, msg) = line.split_once("] ").unwrap_or(("", line));
+                                    ui.horizontal(|ui| {
+                                        if !time.is_empty() {
+                                            ui.label(theme::mono(format!("{time}]"), 11.0).color(AMBER));
+                                        }
+                                        ui.label(theme::mono(msg, 11.0));
+                                    });
+                                }
+                            },
+                        );
+                    });
             }
         });
 
