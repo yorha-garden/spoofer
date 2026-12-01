@@ -42,10 +42,32 @@ bundles, then exact-name entries. Launcher entries come last because a launcher 
 Stand-ins stop when you press STOP or close the window. They also exit on their own
 within a second if the spoofer dies.
 
+## The window
+
+The window follows the rest of the YoRHa desktop: a bone field with a faint hex grid,
+bracket and diamond markers, and Avenir Next and Cascadia Code read from the system
+(egui's own fonts are used if those are missing).
+
+- **Radar.** Every running stand-in is a blip with its name. The sweep turns while
+  something runs, spins while the list downloads, and rests when idle. The read-outs
+  (status, uptime, links, catalog size, source) are live values.
+- **List.** Up and Down move through the results.
+- **Details.** Unusable entries are struck through; hover one for the reason. COPY puts
+  the stand-in path on the clipboard. A running game gets an ACTIVE stamp.
+- **Running.** Each card has a timer ring that fills once a minute, the pid and STOP.
+
+Animation runs at about 30 fps only while the window is focused and something is running
+or loading. Otherwise the window repaints once a second, or not at all.
+
+| Nothing selected | Log open |
+| --- | --- |
+| ![Empty state](docs/ui-empty.png) | ![Log](docs/ui-log.png) |
+
 ## Tech stack
 
 - Rust 2024 edition, Cargo
 - [eframe/egui](https://github.com/emilk/egui) 0.37 for the window, using the YoRHa light palette
+- `assets/beacon.png`: the empty-state line art, generated with Codex and kept as an alpha mask
 - [objc2](https://github.com/madsmtm/objc2) AppKit bindings for the stub
 - `ureq` for HTTP, `serde_json` for the catalog
 
