@@ -129,21 +129,27 @@ pub fn materialize(plan: &Plan) -> Result<(), String> {
         return Err(format!("{} resolves outside {}", dir.display(), real_root.display()));
     }
 
-    let stub_len = fs::metadata(&stub).map(|m| m.len()).ok();
-    let current_len = fs::metadata(&plan.exe_path).map(|m| m.len()).ok();
-    if current_len.is_none() || current_len != stub_len {
-        // Copy rather than link: Discord reads the path of the running image,
-        // and a hard link's reported name is not guaranteed.
-        let tmp = plan.exe_path.with_extension("yorha-tmp");
-        fs::copy(&stub, &tmp).map_err(|e| format!("copy stub: {e}"))?;
-        fs::rename(&tmp, &plan.exe_path).map_err(|e| format!("place stub: {e}"))?;
-    }
-    fs::set_permissions(&plan.exe_path, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    place_copy(&stub, &plan.exe_path)?;
 
     if let Some(bundle) = &plan.bundle {
         write_info_plist(bundle, plan)?;
     }
     Ok(())
+}
+
+/// Make `dst` an executable byte-for-byte copy of `src`, replacing it when the
+/// contents differ. Length alone is not enough: a rebuilt stub can keep the
+/// same size, which would leave a stale stand-in in place.
+fn place_copy(src: &Path, dst: &Path) -> Result<(), String> {
+    let bytes = fs::read(src).map_err(|e| format!("read stub: {e}"))?;
+    if fs::read(dst).ok().as_deref() != Some(bytes.as_slice()) {
+        // Copy rather than link: Discord reads the path of the running image,
+        // and a hard link's reported name is not guaranteed.
+        let tmp = dst.with_extension("yorha-tmp");
+        fs::write(&tmp, &bytes).map_err(|e| format!("copy stub: {e}"))?;
+        fs::rename(&tmp, dst).map_err(|e| format!("place stub: {e}"))?;
+    }
+    fs::set_permissions(dst, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
 }
 
 fn xml_escape(s: &str) -> String {
@@ -162,7 +168,6 @@ fn write_info_plist(bundle: &Path, plan: &Plan) -> Result<(), String> {
   <key>CFBundleName</key><string>{}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>LSUIElement</key><true/>
 </dict>
 </plist>
 "#,
@@ -295,6 +300,20 @@ mod tests {
     fn auto_pick_skips_unusable_entries() {
         let g = game(vec![exe("../bad.exe", "win32", false, None), exe("good.app", "darwin", false, None)]);
         assert_eq!(auto_pick(&g), Some(1));
+    }
+
+    #[test]
+    fn place_copy_replaces_a_same_length_stale_stub() {
+        let dir = std::env::temp_dir().join(format!("yorha-place-copy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (src, dst) = (dir.join("stub"), dir.join("game.exe"));
+        fs::write(&src, b"new stub").unwrap();
+        fs::write(&dst, b"old stub").unwrap();
+
+        place_copy(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"new stub");
+        assert_eq!(fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o755);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

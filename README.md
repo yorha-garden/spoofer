@@ -14,19 +14,29 @@ Discord's desktop client downloads the list of detectable games from
 `https://discord.com/api/v10/applications/detectable`. Every game has one or more
 executable entries, such as `win64/foo-win64-shipping.exe` (win32) or `hearthstone.app` (darwin).
 
-The client passes **every** entry, win32 and darwin alike, to its native process
-observer. The observer matches running processes whose lower-cased path ends with
-that name. (This comes from the `setObservedGamesCallback` path in the current web
-bundle, which applies no `os` filter before calling `setObservedGamesCallback2`.)
-So Windows-only quest games can be matched on a Mac too.
+Both Discord clients match **every** entry, win32 and darwin alike, against the
+lower-cased path of a running program ending with that name. So Windows-only quest
+games can be matched on a Mac too.
+
+- **Classic (Electron) client:** its native process observer checks every process.
+  (The `setObservedGamesCallback` path in its web bundle applies no `os` filter before
+  calling `setObservedGamesCallback2`.)
+- **Phoenix (native) client:** it only checks the apps in `NSWorkspace.runningApplications`
+  whose activation policy is *regular*, the kind with a Dock icon. A background
+  (accessory) process at the right path is ignored. This was found by testing
+  Discord 2.0.101321 and reading its binary.
 
 For each game you start, the spoofer:
 
 1. picks an executable entry (or the one you click),
 2. copies the small `spoof-stub` binary to
    `~/Library/Application Support/YoRHa/spoofer/games/<app id>/<entry path>`,
-3. runs it. The stub is an accessory AppKit app (no Dock icon) with a small window,
-   like the upstream's `blank_window.exe`.
+3. runs it. The stub is a regular AppKit app with a small window, like the upstream's
+   `blank_window.exe`. It shows a Dock icon while it runs, because Phoenix only
+   detects regular apps.
+
+A stand-in left over from an older version is replaced when its contents differ from
+the current stub.
 
 Entry kinds:
 
