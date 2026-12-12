@@ -1,6 +1,8 @@
 //! The stand-in process. It is copied to a path that matches a detectable
-//! executable and does nothing but exist: an accessory AppKit app (no Dock
-//! icon) with one small window, like the upstream's blank_window.exe.
+//! executable and does nothing but exist: a regular AppKit app with one small
+//! window, like the upstream's blank_window.exe. It must be a regular app (with
+//! a Dock icon): Discord's native Phoenix client only matches entries from
+//! `NSWorkspace.runningApplications` whose activation policy is regular.
 //! It exits when the process that started it goes away.
 
 use objc2::rc::Retained;
@@ -27,7 +29,7 @@ fn main() {
 
     let mtm = MainThreadMarker::new().expect("main thread");
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
 
     let _window: Option<Retained<NSWindow>> = show_window.then(|| {
         let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(300.0, 90.0));

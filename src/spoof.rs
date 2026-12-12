@@ -162,7 +162,6 @@ fn write_info_plist(bundle: &Path, plan: &Plan) -> Result<(), String> {
   <key>CFBundleName</key><string>{}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>LSUIElement</key><true/>
 </dict>
 </plist>
 "#,
