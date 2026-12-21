@@ -11,8 +11,27 @@ It is not affiliated with Discord. Spoofing activity may break Discord's terms; 
 ## How it works
 
 Discord's desktop client downloads the list of detectable games from
-`https://discord.com/api/v10/applications/detectable`. Every game has one or more
-executable entries, such as `win64/foo-win64-shipping.exe` (win32) or `hearthstone.app` (darwin).
+`https://discord.com/api/v10/applications/detectable`. Desktop games have executable
+entries such as `win64/foo-win64-shipping.exe` (win32) or `hearthstone.app` (darwin).
+
+Search by name, alias, Discord application ID, or Xbox product ID in the window or CLI.
+YoRHa prefers a desktop executable. For Xbox-listed games without one, **Use Steam ID**
+uses Discord Phoenix's Steam folder detection if the catalog also lists a Steam ID.
+This shows desktop game activity, not Xbox presence.
+
+Games with neither option, such as Grand Theft Auto VI, use **Registered Games**. YoRHa
+adds its stand-in to Discord Phoenix's Registered Games list, stored as an override in
+`~/Library/Application Support/discord/phoenix/device_prefs.json` that maps the stand-in
+to the game's application ID. Phoenix reads that file only when it starts, so the first
+**Register** quits Discord, adds the entry, and opens Discord again. This ends any call
+you are in. After that, the game starts like any other. YoRHa backs up the previous file to
+`~/Library/Application Support/YoRHa/spoofer/discord-device_prefs.backup.json`. To remove
+the entry, delete it in Discord under Settings → Registered Games.
+
+For Steam ID detection, keep Steam closed. YoRHa creates temporary library metadata
+under `~/Library/Application Support/Steam` and in the game's YoRHa folder. It refuses
+to use an existing Steam directory, including one used by another stand-in. Stop the
+stand-in or quit YoRHa normally to remove the metadata. A force quit can leave files behind.
 
 Both Discord clients match **every** entry, win32 and darwin alike, against the
 lower-cased path of a running program ending with that name. So Windows-only quest
@@ -101,7 +120,18 @@ target/release/yorha-spoofer search hearthstone
 target/release/yorha-spoofer start 356875890958925834 --minutes 15
 ```
 
-`start` takes an application id or an exact name. Its options are `--exe <n>` to choose
+For a result marked **Steam ID**, opt in explicitly:
+```bash
+target/release/yorha-spoofer start "Forza Horizon 6" --steam
+```
+
+For a result marked **Registered Games**, `--register` adds it to Discord the first time:
+```bash
+target/release/yorha-spoofer start "Grand Theft Auto VI" --register
+```
+
+`start` takes a Discord application ID, Xbox product ID, or exact name. If two listings
+share a name, the desktop listing takes priority. Its options are `--exe <n>` to choose
 an entry from `search`, `--minutes <m>` to stop automatically, and `--no-window`.
 `refresh` downloads the list again.
 
@@ -148,7 +178,10 @@ None are needed. The spoofer sets two for the stub: `YORHA_SPOOF_TITLE` and `YOR
 - `~/Library/Application Support/YoRHa/spoofer/detectable.json` holds the cached catalog.
   It refreshes after 24 hours, and a stale copy is used when offline.
 - `~/Library/Application Support/YoRHa/spoofer/games/` holds the stand-ins.
-  You can delete it at any time.
+  You can delete it at any time. Registered Games entries keep working, because starting
+  the game recreates its stand-in at the same path.
+- `~/Library/Application Support/YoRHa/spoofer/discord-device_prefs.backup.json` is
+  Discord's settings file as it was before the last registration.
 
 ## Differences from the upstream
 
