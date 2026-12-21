@@ -1,7 +1,11 @@
 mod catalog;
+mod registered;
 mod spoof;
+mod steam;
 mod ui;
 
+use catalog::Route;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "\
@@ -9,9 +13,11 @@ yorha-spoofer — run stand-in processes that Discord detects as games
 
 USAGE:
   yorha-spoofer                         open the window
-  yorha-spoofer search <query>          list matching games and their executables
-  yorha-spoofer start <id|name> [opts]  run a stand-in until Ctrl-C (or --minutes)
+  yorha-spoofer search <query>          search by name, alias, Discord app ID or Xbox ID
+  yorha-spoofer start <id|name> [opts]  run a desktop entry by Discord app ID, Xbox ID or exact name
       --exe <n>        use executable entry n (from `search`) instead of the auto-pick
+      --steam          allow temporary Steam metadata for games marked Steam ID
+      --register       add a game marked Registered Games to Discord (restarts Discord once)
       --minutes <m>    stop after m minutes
       --no-window      run the stand-in without its small window
   yorha-spoofer refresh                 re-download Discord's detectable list
@@ -53,22 +59,46 @@ fn search(query: &str) -> Result<(), String> {
         return Err("search needs a query".into());
     }
     let cat = catalog::load(false)?;
-    let hits: Vec<_> = cat
-        .games
-        .iter()
-        .filter(|g| g.name.to_lowercase().contains(&q) || g.aliases.iter().any(|a| a.to_lowercase().contains(&q)))
-        .take(50)
-        .collect();
-    for g in &hits {
-        let pick = spoof::auto_pick(g);
+    let mut count = 0;
+    for g in cat.games.iter().filter(|g| g.matches(&q)).take(50) {
+        count += 1;
         println!("{}  {}", g.id, g.name);
+        if !g.stores.xbox.is_empty() {
+            println!("    Xbox: {}", g.stores.xbox.join(", "));
+        }
+        match g.route() {
+            Route::Desktop => {}
+            Route::SteamId(id) => {
+                println!("    Steam ID {id}: use start with --steam (requires no existing Steam folder).");
+                continue;
+            }
+            Route::Registered => {
+                let registered = spoof::selected_plan(g, None)
+                    .ok()
+                    .and_then(|p| p.bundle)
+                    .is_some_and(|b| registered::is_registered(&b, &g.id));
+                if registered {
+                    println!("    Registered Games: added to Discord; start it like any game.");
+                } else {
+                    println!("    Registered Games: use start with --register (restarts Discord once).");
+                }
+                continue;
+            }
+        }
+        let pick = spoof::auto_pick(g);
         for (i, exe) in g.executables.iter().enumerate() {
             let mark = if Some(i) == pick { "*" } else { " " };
             println!("   {mark}{i:>2} {}", describe(exe));
         }
     }
-    println!("{} match(es); * marks the auto-pick", hits.len());
+    println!("{count} match(es); * marks the auto-pick");
     Ok(())
+}
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn request_stop(_: libc::c_int) {
+    STOP.store(true, Ordering::Relaxed);
 }
 
 fn start(args: &[String]) -> Result<(), String> {
@@ -76,6 +106,8 @@ fn start(args: &[String]) -> Result<(), String> {
     let mut exe_index = None;
     let mut minutes = None;
     let mut window = true;
+    let mut allow_steam = false;
+    let mut allow_register = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -84,6 +116,8 @@ fn start(args: &[String]) -> Result<(), String> {
                 minutes = Some(it.next().and_then(|v| v.parse::<f64>().ok()).ok_or("--minutes needs a number")?)
             }
             "--no-window" => window = false,
+            "--steam" => allow_steam = true,
+            "--register" => allow_register = true,
             _ => target.push(a.clone()),
         }
     }
@@ -93,19 +127,30 @@ fn start(args: &[String]) -> Result<(), String> {
     }
 
     let cat = catalog::load(false)?;
-    let lower = target.to_lowercase();
-    let game = cat
-        .games
-        .iter()
-        .find(|g| g.id == target)
-        .or_else(|| cat.games.iter().find(|g| g.name.to_lowercase() == lower))
-        .ok_or_else(|| format!("no game with id or exact name {target:?}; try `search`"))?;
-
-    let index = match exe_index {
-        Some(i) => i,
-        None => spoof::auto_pick(game).ok_or("no usable executable entry for this game")?,
-    };
-    let plan = spoof::plan(game, index)?;
+    let game = cat.target(&target).ok_or_else(|| format!("no game with id or exact name {target:?}; try `search`"))?;
+    let plan = spoof::selected_plan(game, exe_index)?;
+    if let (Route::Registered, Some(bundle)) = (plan.route, &plan.bundle)
+        && !registered::is_registered(bundle, &game.id)
+    {
+        if !allow_register {
+            return Err("Pass --register to add the game to Discord's Registered Games. Discord restarts once.".into());
+        }
+        println!("Adding {} to Discord's Registered Games…", game.name);
+        if !registered::register(bundle, &game.id, &game.name)? {
+            println!("Discord was not running. Open it to load the game.");
+        }
+    }
+    if let Route::SteamId(_) = plan.route {
+        if !allow_steam {
+            return Err("Pass --steam to use temporary library metadata. Keep Steam closed while running.".into());
+        }
+        // Let the normal stop path remove the temporary library on terminal interrupts.
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            if unsafe { libc::signal(sig, request_stop as *const () as libc::sighandler_t) } == libc::SIG_ERR {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+    }
     println!("{} ({})", game.name, game.id);
     println!("  entry  {}", plan.entry);
     println!("  path   {}", plan.exe_path.display());
@@ -115,6 +160,10 @@ fn start(args: &[String]) -> Result<(), String> {
     let deadline = minutes.map(|m| Instant::now() + Duration::from_secs_f64(m * 60.0));
     loop {
         std::thread::sleep(Duration::from_secs(1));
+        if STOP.load(Ordering::Relaxed) {
+            running.stop();
+            return Ok(());
+        }
         if let Some(status) = running.exited() {
             return Err(format!("stand-in exited: {status}"));
         }

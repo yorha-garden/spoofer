@@ -6,8 +6,9 @@ mod radar;
 mod theme;
 mod widgets;
 
-use crate::catalog::{self, Catalog, Game};
-use crate::spoof::{self, Running};
+use crate::catalog::{self, Catalog, Game, Route};
+use crate::registered;
+use crate::spoof::{self, Plan, Running};
 use eframe::egui::{self, RichText};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
@@ -34,6 +35,10 @@ struct App {
     selected: Option<usize>,
     chosen_exe: Option<usize>,
     running: Vec<Running>,
+    /// Adding a game to Discord's Registered Games, which restarts Discord.
+    registering: Option<Receiver<Result<(Plan, bool), String>>>,
+    /// Whether the selected game (by id) is already in Registered Games.
+    registered: Option<(String, bool)>,
     beacon: Option<egui::TextureHandle>,
     copied_at: Option<f64>,
     show_window: bool,
@@ -74,13 +79,15 @@ impl App {
             selected: None,
             chosen_exe: None,
             running: Vec::new(),
+            registering: None,
+            registered: None,
             beacon: load_beacon(ctx),
             copied_at: None,
             show_window: true,
             log: Vec::new(),
             show_log: false,
         };
-        app.log("Loading Discord's detectable games…");
+        app.log("Loading Discord's game catalog…");
         app
     }
 
@@ -90,17 +97,12 @@ impl App {
 
     fn refilter(&mut self) {
         let q = self.search.trim().to_lowercase();
-        self.filtered = self
-            .games
-            .iter()
-            .enumerate()
-            .filter(|(_, g)| {
-                q.is_empty()
-                    || g.name.to_lowercase().contains(&q)
-                    || g.aliases.iter().any(|a| a.to_lowercase().contains(&q))
-            })
-            .map(|(i, _)| i)
-            .collect();
+        self.filtered.clear();
+        self.filtered.extend(self.games.iter().enumerate().filter_map(|(i, g)| g.matches(&q).then_some(i)));
+        if self.selected.is_some_and(|i| !self.filtered.contains(&i)) {
+            self.selected = None;
+            self.chosen_exe = None;
+        }
     }
 
     fn poll(&mut self) {
@@ -110,12 +112,29 @@ impl App {
             self.loading = None;
             match result {
                 Ok(cat) => {
-                    self.log(format!("Loaded {} detectable games from {}.", cat.games.len(), cat.source));
+                    self.log(format!("Loaded {} games from {}.", cat.games.len(), cat.source));
                     self.source = cat.source;
                     self.games = cat.games;
                     self.refilter();
                 }
                 Err(e) => self.log(format!("Failed to load games: {e}")),
+            }
+        }
+        if let Some(rx) = &self.registering
+            && let Ok(result) = rx.try_recv()
+        {
+            self.registering = None;
+            self.registered = None;
+            match result {
+                Ok((plan, restarted)) => {
+                    let how = if restarted { "Discord restarted." } else { "Open Discord to load it." };
+                    self.log(format!("Added {} to Discord's Registered Games. {how}", plan.game_name));
+                    self.start_plan(plan);
+                }
+                Err(e) => {
+                    self.show_log = true;
+                    self.log(format!("Could not register: {e}"));
+                }
             }
         }
         let mut exited = Vec::new();
@@ -131,31 +150,71 @@ impl App {
         }
     }
 
-    fn start_selected(&mut self) {
-        let Some(game) = self.selected.map(|i| &self.games[i]) else { return };
+    /// Whether game `gi` is a Registered Games listing that Discord already has.
+    fn is_registered(&mut self, gi: usize) -> bool {
+        let game = &self.games[gi];
+        if let Some((id, known)) = &self.registered
+            && *id == game.id
+        {
+            return *known;
+        }
+        let known = game.route() == Route::Registered
+            && spoof::selected_plan(game, None)
+                .ok()
+                .and_then(|p| p.bundle)
+                .is_some_and(|b| registered::is_registered(&b, &game.id));
+        self.registered = Some((game.id.clone(), known));
+        known
+    }
+
+    fn start_selected(&mut self, ctx: &egui::Context) {
+        let Some(gi) = self.selected else { return };
+        let game = &self.games[gi];
         if self.running.iter().any(|r| r.plan.game_id == game.id) {
             let msg = format!("{} is already running.", game.name);
             self.log(msg);
             return;
         }
-        let Some(index) = self.chosen_exe.or_else(|| spoof::auto_pick(game)) else {
-            let msg = format!("No usable executable entry for {}.", game.name);
-            self.log(msg);
-            return;
+        let plan = match spoof::selected_plan(game, self.chosen_exe) {
+            Ok(plan) => plan,
+            Err(e) => {
+                self.show_log = true;
+                self.log(format!("Could not start: {e}"));
+                return;
+            }
         };
-        let result = spoof::plan(game, index).and_then(|plan| spoof::start(plan, self.show_window));
-        match result {
+        if plan.route != Route::Registered || self.is_registered(gi) {
+            self.start_plan(plan);
+            return;
+        }
+        // Quitting Discord can take seconds, so register off the UI thread.
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        self.log(format!("Adding {} to Discord's Registered Games. Discord quits and reopens once.", plan.game_name));
+        std::thread::spawn(move || {
+            let bundle = plan.bundle.clone().expect("Registered Games plans have a bundle");
+            let _ = tx.send(registered::register(&bundle, &plan.game_id, &plan.game_name).map(|r| (plan, r)));
+            ctx.request_repaint();
+        });
+        self.registering = Some(rx);
+    }
+
+    fn start_plan(&mut self, plan: Plan) {
+        match spoof::start(plan, self.show_window) {
             Ok(r) => {
                 let msg = format!("Started {} as {} (pid {}).", r.plan.game_name, r.plan.exe_path.display(), r.pid());
                 self.running.push(r);
                 self.log(msg);
             }
-            Err(e) => self.log(format!("Could not start: {e}")),
+            Err(e) => {
+                self.show_log = true;
+                self.log(format!("Could not start: {e}"));
+            }
         }
     }
 
     fn games_panel(&mut self, ui: &mut egui::Ui) {
-        deco::framed_title(ui, "Detectable games");
+        deco::framed_title(ui, "Game catalog");
         ui.add_space(8.0);
         if list::search(ui, &mut self.search).changed() {
             self.refilter();
@@ -164,7 +223,7 @@ impl App {
         if self.loading.is_some() {
             let dots = ".".repeat(1 + (ui.input(|i| i.time) * 3.0) as usize % 3);
             ui.label(theme::caps(&format!("Establishing link{dots}"), 11.0).color(AMBER));
-            ui.label("Downloading Discord's list of detectable games.");
+            ui.label("Downloading Discord's game catalog.");
             return;
         }
         // Up/Down walk the filtered list and keep the selection in view.
@@ -199,7 +258,7 @@ impl App {
         area.show_rows(ui, row_h, self.filtered.len(), |ui, range| {
             for &gi in &self.filtered[range] {
                 let game = &self.games[gi];
-                if list::row(ui, &game.id, &game.name, self.selected == Some(gi)).clicked() {
+                if list::row(ui, game, self.selected == Some(gi)).clicked() {
                     picked = Some(gi);
                 }
             }
@@ -220,7 +279,8 @@ impl App {
             self.empty_state(ui);
             return;
         };
-        let game = self.games[gi].clone();
+        let registered = self.is_registered(gi);
+        let game = &self.games[gi];
         let busy = self.running.iter().any(|r| r.plan.game_id == game.id);
 
         ui.horizontal(|ui| {
@@ -238,7 +298,42 @@ impl App {
         });
         ui.add_space(12.0);
 
-        let auto = spoof::auto_pick(&game);
+        if !game.stores.xbox.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(theme::caps("Xbox IDs", 11.0));
+                for id in &game.stores.xbox {
+                    ui.label(theme::mono(id, 12.0));
+                }
+            });
+            ui.add_space(8.0);
+        }
+        match game.route() {
+            Route::Desktop => {}
+            Route::SteamId(id) => {
+                ui.label(theme::caps(&format!("Steam ID  {id}"), 12.0));
+                ui.label(
+                    "Uses temporary library files for Discord’s desktop detector. Keep Steam closed until you stop.",
+                );
+                ui.label("YoRHa won’t modify an existing Steam folder. Only one Steam ID can run at a time.");
+                self.start_controls(ui, busy, true, "USE STEAM ID");
+                return;
+            }
+            Route::Registered if registered => {
+                ui.label(theme::caps("Registered Games", 12.0));
+                ui.label("Added to Discord’s Registered Games on this Mac. Starts like any other game.");
+                self.start_controls(ui, busy, true, "START");
+                return;
+            }
+            Route::Registered => {
+                ui.label(theme::caps("Registered Games", 12.0));
+                ui.label("No desktop executable or Steam ID. YoRHa adds a stand-in to Discord’s Registered Games.");
+                ui.label("Discord quits and reopens once to load it, which ends any call you’re in.");
+                self.start_controls(ui, busy, true, "REGISTER");
+                return;
+            }
+        }
+
+        let auto = spoof::auto_pick(game);
         let current = self.chosen_exe.or(auto);
         let label = |ui: &mut egui::Ui, text: &str| {
             ui.add_sized([120.0, 20.0], egui::Label::new(theme::caps(text, 11.0).color(theme::hairline(0.8))));
@@ -253,7 +348,7 @@ impl App {
                     egui::ScrollArea::vertical().max_height(180.0).id_salt("exes").show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for (i, exe) in game.executables.iter().enumerate() {
-                            let ok = spoof::plan(&game, i);
+                            let ok = spoof::plan(game, i);
                             let mut text = format!("[{}] {}", exe.os, exe.name);
                             if let Some(a) = &exe.arguments {
                                 text += &format!("  {a}");
@@ -278,7 +373,7 @@ impl App {
                 });
         });
         ui.add_space(8.0);
-        if let Some(Ok(plan)) = current.map(|i| spoof::plan(&game, i)) {
+        if let Some(Ok(plan)) = current.map(|i| spoof::plan(game, i)) {
             ui.horizontal(|ui| {
                 label(ui, "Path preview");
                 let path = plan.exe_path.display().to_string();
@@ -294,18 +389,24 @@ impl App {
                 }
             });
         }
+        self.start_controls(ui, busy, current.is_some(), "START");
+    }
+
+    fn start_controls(&mut self, ui: &mut egui::Ui, busy: bool, available: bool, action: &str) {
         ui.add_space(14.0);
+        let registering = self.registering.is_some();
         ui.horizontal(|ui| {
-            let label = if busy { "RUNNING" } else { "START" };
-            let start = widgets::bracket_button(
-                ui,
-                label,
-                widgets::Tone::Primary,
-                egui::vec2(240.0, 50.0),
-                !busy && current.is_some(),
-            );
+            let label = if busy {
+                "RUNNING"
+            } else if registering {
+                "RESTARTING"
+            } else {
+                action
+            };
+            let enabled = !busy && !registering && available;
+            let start = widgets::bracket_button(ui, label, widgets::Tone::Primary, egui::vec2(240.0, 50.0), enabled);
             if start.clicked() {
-                self.start_selected();
+                self.start_selected(ui.ctx());
             }
             ui.add_space(12.0);
             ui.separator();
@@ -329,7 +430,7 @@ impl App {
             ui.label(theme::caps("No target selected", 13.0));
             ui.add_space(2.0);
             ui.label(
-                RichText::new("Pick a game on the left. The list covers every game Discord can detect.")
+                RichText::new("Search by name or Xbox ID. Pick a game to see its detection options.")
                     .color(theme::hairline(0.8)),
             );
         });
@@ -444,7 +545,7 @@ impl eframe::App for App {
 
         // Animate only while something moves and the window is in front; otherwise
         // tick once a second for the timers, or not at all.
-        let moving = self.loading.is_some() || !self.running.is_empty();
+        let moving = self.loading.is_some() || self.registering.is_some() || !self.running.is_empty();
         if moving && ui.input(|i| i.focused) {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
         } else if !self.running.is_empty() {
@@ -453,6 +554,10 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Let a registration finish, so Discord is reopened rather than left quit.
+        if let Some(rx) = self.registering.take() {
+            let _ = rx.recv();
+        }
         for r in self.running.drain(..) {
             r.stop();
         }
