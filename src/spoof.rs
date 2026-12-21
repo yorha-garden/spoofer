@@ -6,7 +6,8 @@
 //! `spoof-stub` placed at `<games>/<id>/win64/foo-win64-shipping.exe` is enough
 //! for a Windows-only game; macOS does not care about the `.exe` suffix.
 
-use crate::catalog::{Executable, Game, data_dir};
+use crate::catalog::{Executable, Game, Route, data_dir};
+use crate::steam::Library;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -23,6 +24,7 @@ pub struct Plan {
     /// For darwin `.app` entries: the bundle directory around `exe_path`.
     pub bundle: Option<PathBuf>,
     pub args: Vec<String>,
+    pub route: Route,
 }
 
 pub fn games_root() -> PathBuf {
@@ -68,6 +70,28 @@ fn safe_components(name: &str) -> Result<Vec<String>, String> {
     Ok(parts.into_iter().map(str::to_owned).collect())
 }
 
+pub fn selected_plan(game: &Game, index: Option<usize>) -> Result<Plan, String> {
+    let route = game.route();
+    let (entry, bundle) = match route {
+        Route::Desktop => {
+            return plan(game, index.or_else(|| auto_pick(game)).ok_or("no usable executable entry for this game")?);
+        }
+        _ if index.is_some() => return Err(format!("{} has no executable entries to choose from.", game.name)),
+        Route::SteamId(id) => (format!("Steam ID {id}"), format!("steamapps/common/yorha{id}/YoRHa.app")),
+        Route::Registered => ("Registered Games".to_owned(), "YoRHa.app".to_owned()),
+    };
+    let bundle = games_root().join(sanitize_id(&game.id)?).join(bundle);
+    Ok(Plan {
+        game_id: game.id.clone(),
+        game_name: game.name.clone(),
+        entry,
+        exe_path: bundle.join("Contents/MacOS/YoRHa"),
+        bundle: Some(bundle),
+        args: Vec::new(),
+        route,
+    })
+}
+
 pub fn plan(game: &Game, index: usize) -> Result<Plan, String> {
     let exe = game.executables.get(index).ok_or("no such executable entry")?;
     let root = games_root().join(sanitize_id(&game.id)?);
@@ -98,7 +122,15 @@ pub fn plan(game: &Game, index: usize) -> Result<Plan, String> {
     if !exe_path.starts_with(&root) || exe_path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(format!("refusing path outside {}", root.display()));
     }
-    Ok(Plan { game_id: game.id.clone(), game_name: game.name.clone(), entry: exe.name.clone(), exe_path, bundle, args })
+    Ok(Plan {
+        game_id: game.id.clone(),
+        game_name: game.name.clone(),
+        entry: exe.name.clone(),
+        exe_path,
+        bundle,
+        args,
+        route: Route::Desktop,
+    })
 }
 
 fn sanitize_id(id: &str) -> Result<&str, String> {
@@ -181,8 +213,9 @@ fn write_info_plist(bundle: &Path, plan: &Plan) -> Result<(), String> {
 
 pub struct Running {
     pub plan: Plan,
-    pub child: Child,
+    child: Child,
     pub started: Instant,
+    _library: Option<Library>,
 }
 
 impl Running {
@@ -207,6 +240,10 @@ impl Running {
 
 pub fn start(plan: Plan, show_window: bool) -> Result<Running, String> {
     materialize(&plan)?;
+    let library = match plan.route {
+        Route::SteamId(id) => Some(Library::open(&games_root().join(&plan.game_id), id)?),
+        _ => None,
+    };
     let child = Command::new(&plan.exe_path)
         .args(&plan.args)
         .current_dir(plan.exe_path.parent().unwrap())
@@ -217,7 +254,7 @@ pub fn start(plan: Plan, show_window: bool) -> Result<Running, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("spawn {}: {e}", plan.exe_path.display()))?;
-    Ok(Running { plan, child, started: Instant::now() })
+    Ok(Running { plan, child, started: Instant::now(), _library: library })
 }
 
 pub fn fmt_elapsed(secs: u64) -> String {
@@ -233,7 +270,13 @@ mod tests {
     }
 
     fn game(exes: Vec<Executable>) -> Game {
-        Game { id: "123".into(), name: "Test Game".into(), executables: exes, aliases: vec![] }
+        Game {
+            id: "123".into(),
+            name: "Test Game".into(),
+            executables: exes,
+            aliases: vec![],
+            stores: Default::default(),
+        }
     }
 
     #[test]
@@ -314,6 +357,19 @@ mod tests {
         assert_eq!(fs::read(&dst).unwrap(), b"new stub");
         assert_eq!(fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o755);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn store_routes_use_a_fixed_bundle_and_refuse_entry_choices() {
+        let mut g = game(vec![]);
+        let p = selected_plan(&g, None).unwrap();
+        assert_eq!(p.route, Route::Registered);
+        assert!(p.bundle.as_ref().unwrap().ends_with("games/123/YoRHa.app"));
+        assert_eq!(p.exe_path, p.bundle.unwrap().join("Contents/MacOS/YoRHa"));
+        assert!(selected_plan(&g, Some(0)).is_err());
+
+        g.id = "../123".into();
+        assert!(selected_plan(&g, None).is_err());
     }
 
     #[test]

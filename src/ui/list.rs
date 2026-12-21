@@ -2,6 +2,7 @@
 
 use super::deco;
 use super::theme::{self, AMBER, INK};
+use crate::catalog::Route;
 use eframe::egui::{self, Align2, FontId, Rect, Response, Sense, Shape, Stroke, pos2, vec2};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 
@@ -28,7 +29,7 @@ pub fn single_line(
 pub fn search(ui: &mut egui::Ui, query: &mut String) -> Response {
     let resp = ui.add(
         egui::TextEdit::singleline(query)
-            .hint_text(theme::caps("Search games…", 11.0))
+            .hint_text(theme::caps("Game, app or Xbox ID", 11.0))
             .margin(egui::Margin { left: 30, right: 8, top: 7, bottom: 7 })
             .desired_width(f32::INFINITY),
     );
@@ -39,9 +40,9 @@ pub fn search(ui: &mut egui::Ui, query: &mut String) -> Response {
     resp
 }
 
-/// A game row: diamond marker, name in spaced capitals, app id beneath.
+/// A game row: diamond marker, name in spaced capitals, availability or ID beneath.
 /// Selection grows an amber bar from the left and fills the diamond.
-pub fn row(ui: &mut egui::Ui, id: &str, name: &str, selected: bool) -> Response {
+pub fn row(ui: &mut egui::Ui, game: &crate::catalog::Game, selected: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
     if !ui.is_rect_visible(rect) {
         return resp;
@@ -72,12 +73,16 @@ pub fn row(ui: &mut egui::Ui, id: &str, name: &str, selected: bool) -> Response 
 
     let left = rect.left() + 40.0;
     let width = rect.right() - left - 8.0;
-    let title = single_line(ui, &name.to_uppercase(), theme::display(12.5), INK, 1.6, width);
+    let title = single_line(ui, &game.name.to_uppercase(), theme::display(12.5), INK, 1.6, width);
     p.galley(pos2(left, rect.top() + 6.0), title, INK);
     p.text(
         pos2(left, rect.bottom() - 7.0),
         Align2::LEFT_BOTTOM,
-        format!("APP ID  {id}"),
+        match game.route() {
+            Route::Desktop => format!("APP ID  {}", game.id),
+            Route::SteamId(id) => format!("STEAM ID  {id}"),
+            Route::Registered => "XBOX  /  REGISTERED GAMES".into(),
+        },
         FontId::monospace(10.0),
         theme::hairline(0.7),
     );
